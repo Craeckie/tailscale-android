@@ -1,0 +1,159 @@
+name: Upstream sync
+
+# Fork-only. Merges each new stable upstream release tag, builds and tests it,
+# pushes main and cuts a release. A conflict or failure pushes nothing and opens
+# an issue instead. Logic: scripts/upstream-sync.sh.
+
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Upstream tag to merge (default: newest stable not yet merged)'
+        required: false
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.tag.outputs.release_tag }}
+
+    steps:
+      - name: Check out main
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch upstream tags
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/tailscale/tailscale-android.git
+          git fetch --quiet upstream --tags --force
+
+      - name: Pick upstream tag
+        id: pick
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            git rev-parse --verify --quiet "refs/tags/$INPUT_TAG" >/dev/null || { echo "::error::no tag $INPUT_TAG"; exit 1; }
+            target=$INPUT_TAG
+          else
+            target=$(scripts/upstream-sync.sh pick)
+          fi
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          if [ -z "$target" ]; then
+            echo "Nothing to do: no new stable upstream tag." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Merging upstream $target" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Merge
+        id: merge
+        if: steps.pick.outputs.target != ''
+        env:
+          TARGET: ${{ steps.pick.outputs.target }}
+        run: |
+          set +e
+          scripts/upstream-sync.sh merge "$TARGET" > "$RUNNER_TEMP/conflicts"
+          rc=$?
+          set -e
+          if [ "$rc" -eq 2 ]; then
+            {
+              echo 'conflicts<<EOF'
+              cat "$RUNNER_TEMP/conflicts"
+              echo 'EOF'
+            } >> "$GITHUB_OUTPUT"
+            echo "::error::merge conflicts: $(tr '\n' ' ' < "$RUNNER_TEMP/conflicts")"
+          fi
+          exit "$rc"
+
+      - name: Set up toolchain
+        if: steps.pick.outputs.target != ''
+        uses: ./.github/actions/setup-toolchain
+
+      - name: Go tests
+        if: steps.pick.outputs.target != ''
+        run: |
+          rm -f android/libs/libtailscale.aar tailscale.version
+          make go-test
+
+      - name: Build and test app
+        if: steps.pick.outputs.target != ''
+        run: |
+          make libtailscale debug-symbols version gradle-dependencies build-unstripped-aar
+          (cd android && ./gradlew test assembleRelease ktfmtCheck)
+
+      - name: Push main
+        if: steps.pick.outputs.target != ''
+        env:
+          # A merge touching .github/workflows needs a token with the workflows permission.
+          TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
+        run: git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:main
+
+      - name: Tag release
+        id: tag
+        if: steps.pick.outputs.target != ''
+        env:
+          # GITHUB_TOKEN on purpose: its tag push does not trigger release.yml a second time.
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rm -f tailscale.version
+          make SHELL=/bin/bash tag_release
+          source tailscale.version
+          git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${VERSION_NAME}"
+          echo "release_tag=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "Tagged ${VERSION_NAME}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Open issue
+        if: failure() && steps.pick.outputs.target != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ steps.pick.outputs.target }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Upstream $TARGET: sync needs a hand"
+          {
+            echo "The automatic merge of upstream \`$TARGET\` stopped; nothing was pushed."
+            echo
+            echo "Run: $RUN_URL"
+            if [ -n "$CONFLICTS" ]; then
+              echo
+              echo "Conflicting files:"
+              # shellcheck disable=SC2016 # literal Markdown backticks
+              printf '%s\n' "$CONFLICTS" | sed 's/^/- `/; s/$/`/'
+            else
+              echo
+              echo "The merge itself was clean; a build, test or push step failed (see the run)."
+            fi
+          } > "$RUNNER_TEMP/body.md"
+          num=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+
+  release:
+    needs: sync
+    if: needs.sync.outputs.release_tag != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.sync.outputs.release_tag }}
+    secrets: inherit

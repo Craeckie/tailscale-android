@@ -14,6 +14,13 @@ on:
       tag:
         description: 'Tag to release (e.g. 1.103.187-t92ec10267-gedd351679). Must already exist.'
         required: true
+  # Called by upstream-sync.yml: a tag it pushes with GITHUB_TOKEN triggers nothing.
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Tag to release. Must already exist.'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -26,7 +33,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          ref: ${{ github.event.inputs.tag || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
       - name: Set up toolchain
@@ -35,7 +42,7 @@ jobs:
       - name: Resolve version
         id: version
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          TAG="${{ inputs.tag || github.ref_name }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
