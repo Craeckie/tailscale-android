@@ -12,6 +12,10 @@ on:
       tag:
         description: 'Upstream tag to merge (default: newest stable not yet merged)'
         required: false
+      check_token:
+        description: 'Only check SYNC_TOKEN: push and delete a throwaway branch that touches a workflow'
+        type: boolean
+        default: false
 
 concurrency:
   group: upstream-sync
@@ -42,8 +46,23 @@ jobs:
           git remote add upstream https://github.com/tailscale/tailscale-android.git
           git fetch --quiet upstream --tags --force
 
+      - name: Check SYNC_TOKEN
+        if: inputs.check_token
+        env:
+          TOKEN: ${{ secrets.SYNC_TOKEN }}
+        run: |
+          [ -n "$TOKEN" ] || { echo "::error::secret SYNC_TOKEN is not set"; exit 1; }
+          url="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          branch="sync-token-check-${GITHUB_RUN_ID}"
+          echo "# token check" >> .github/workflows/upstream-sync.yml
+          git commit --quiet -am 'SYNC_TOKEN check, throwaway [skip ci]'
+          git push --quiet "$url" "HEAD:refs/heads/$branch"
+          git push --quiet "$url" --delete "$branch"
+          echo "SYNC_TOKEN can push workflow changes." | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Pick upstream tag
         id: pick
+        if: ${{ !inputs.check_token }}
         env:
           INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
