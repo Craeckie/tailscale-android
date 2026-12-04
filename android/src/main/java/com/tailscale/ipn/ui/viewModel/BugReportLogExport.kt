@@ -9,11 +9,10 @@ package com.tailscale.ipn.ui.viewModel
 import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.viewModelScope
-import com.tailscale.ipn.ui.localapi.Request
+import com.tailscale.ipn.App
 import com.tailscale.ipn.util.LogExport
 import java.io.File
 import java.io.IOException
-import kotlin.reflect.typeOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -34,19 +33,20 @@ private suspend fun BugReportViewModel.metricsSnapshot(): String? =
 
 private const val METRICS_SNAPSHOT_TIMEOUT_MILLIS = 4000L
 
+// Calls the backend directly: upstream's localapi Request class is private to Client.kt, and the
+// blocking call runs in its own job so the caller's timeout can abandon it.
 @OptIn(ExperimentalCoroutinesApi::class)
 private suspend fun BugReportViewModel.requestMetricsSnapshot(): String? =
     suspendCancellableCoroutine { cont ->
-      Request<String>(
-              scope = viewModelScope,
-              method = "GET",
-              path = "metrics",
-              timeoutMillis = 3000,
-              responseType = typeOf<String>(),
-          ) { result ->
-            cont.resume(result.getOrNull(), onCancellation = null)
-          }
-          .execute()
+      viewModelScope.launch(Dispatchers.IO) {
+        val body = runCatching {
+          val resp =
+              App.get().getLibtailscaleApp().callLocalAPI(3000, "GET", "/localapi/v0/metrics", null)
+          if (resp.statusCode() >= 400) null else resp.bodyBytes()?.decodeToString()
+        }
+            .getOrNull()
+        if (cont.isActive) cont.resume(body, onCancellation = null)
+      }
     }
 
 fun BugReportViewModel.exportLogs(context: Context, onResult: (File?) -> Unit) {
