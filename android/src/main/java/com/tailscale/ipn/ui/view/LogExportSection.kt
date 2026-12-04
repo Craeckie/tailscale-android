@@ -17,6 +17,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.core.content.FileProvider
 import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.R
+import com.tailscale.ipn.ui.components.ListItemText
 import com.tailscale.ipn.ui.util.Lists
 import com.tailscale.ipn.ui.viewModel.BugReportViewModel
 import com.tailscale.ipn.ui.viewModel.exportLogs
@@ -42,7 +43,7 @@ fun LogExportSection(model: BugReportViewModel) {
 
   Lists.SectionDivider()
 
-  Setting.Text(
+  ListItemText(
       titleRes = R.string.share_logs,
       subtitle = stringResource(R.string.logs_subtitle),
       onClick = {
@@ -64,7 +65,7 @@ fun LogExportSection(model: BugReportViewModel) {
       },
   )
 
-  Setting.Text(
+  ListItemText(
       titleRes = R.string.save_logs,
       onClick = {
         try {

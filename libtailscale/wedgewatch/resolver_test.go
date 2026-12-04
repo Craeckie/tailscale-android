@@ -37,8 +37,8 @@ func TestRealResolverAnswersProbe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Query: %v", err)
 	}
-	ok, err := checkAnswer(resp, id, tsaddr.TailscaleServiceIP())
+	ok, err := checkAnswer(resp.Bs, id, tsaddr.TailscaleServiceIP())
 	if !ok || err != nil {
-		t.Fatalf("checkAnswer = %v, %v; response % x", ok, err, resp)
+		t.Fatalf("checkAnswer = %v, %v; response % x", ok, err, resp.Bs)
 	}
 }

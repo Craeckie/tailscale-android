@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.tailscale.ipn.R
 import com.tailscale.ipn.VerboseLogging
+import com.tailscale.ipn.ui.components.ListItemSwitch
 import com.tailscale.ipn.ui.util.Lists
 
 @Composable
@@ -23,7 +24,7 @@ fun VerboseLoggingSetting() {
   var isOn by remember { mutableStateOf(VerboseLogging.isEnabled(context)) }
 
   Lists.ItemDivider()
-  Setting.Switch(
+  ListItemSwitch(
       R.string.verbose_logging,
       subtitle = stringResource(R.string.verbose_logging_subtitle),
       isOn = isOn,
